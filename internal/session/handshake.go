@@ -57,7 +57,7 @@ func ClientHandshake(conn *transport.Conn, sessionTimeout time.Duration) (uint32
 		if wait <= 0 {
 			break
 		}
-		h, err := recvMatching(conn, connID, nil, wait)
+		h, _, err := recvMatching(conn, connID, nil, wait)
 		if errors.Is(err, transport.ErrTimeout) {
 			rto = nextRTO(rto)
 			continue
@@ -110,7 +110,7 @@ func ServerHandshake(conn *transport.Conn, sessionTimeout time.Duration) (*Serve
 		if wait <= 0 {
 			break
 		}
-		h, err := recvMatching(conn, syn.ConnID, peer, wait)
+		h, _, err := recvMatching(conn, syn.ConnID, peer, wait)
 		if errors.Is(err, transport.ErrTimeout) {
 			rto = nextRTO(rto)
 			continue
@@ -154,17 +154,18 @@ func waitForSYN(conn *transport.Conn, deadline time.Time) (protocol.Header, *net
 // recvMatching reads packets until one matches connID (and peer if non-nil),
 // or the timeout elapses. Decode errors and unrelated packets are dropped.
 // If peer is nil, only connID is checked (useful on a Dial-ed client conn).
-func recvMatching(conn *transport.Conn, connID uint32, peer *net.UDPAddr, timeout time.Duration) (protocol.Header, error) {
+// Returns the decoded header and its payload.
+func recvMatching(conn *transport.Conn, connID uint32, peer *net.UDPAddr, timeout time.Duration) (protocol.Header, []byte, error) {
 	deadline := time.Now().Add(timeout)
 	for {
 		remaining := time.Until(deadline)
 		if remaining <= 0 {
-			return protocol.Header{}, transport.ErrTimeout
+			return protocol.Header{}, nil, transport.ErrTimeout
 		}
-		h, _, src, err := conn.Recv(remaining)
+		h, payload, src, err := conn.Recv(remaining)
 		if err != nil {
 			if errors.Is(err, transport.ErrTimeout) {
-				return protocol.Header{}, err
+				return protocol.Header{}, nil, err
 			}
 			// Decode error: silently drop, try again.
 			continue
@@ -175,7 +176,7 @@ func recvMatching(conn *transport.Conn, connID uint32, peer *net.UDPAddr, timeou
 		if peer != nil && !udpAddrEqual(src, peer) {
 			continue
 		}
-		return h, nil
+		return h, payload, nil
 	}
 }
 
