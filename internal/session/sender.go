@@ -12,7 +12,12 @@ import (
 )
 
 // WindowSize is the maximum number of unacknowledged segments in flight.
-const WindowSize = 16
+const WindowSize = 8
+
+// FastRetransmitDupAcks is the number of duplicate ACKs (after the first)
+// that triggers an immediate retransmit of inflight[base] without waiting
+// for the RTO timer.
+const FastRetransmitDupAcks = 2
 
 // Send streams r to the peer over an established session and terminates the
 // session with a FIN/FIN-ACK/ACK exchange. Must be called only after a
@@ -24,6 +29,9 @@ func Send(conn *transport.Conn, connID uint32, r io.Reader, inactivityTimeout ti
 	inputClosed := false
 	finSent := false
 	var finSeq uint32
+
+	// Duplicate-ACK tracking for fast retransmit.
+	dupAcks := 0
 
 	rto := RTOInitial
 	lastProgress := time.Now()
@@ -81,16 +89,14 @@ func Send(conn *transport.Conn, connID uint32, r io.Reader, inactivityTimeout ti
 		}
 		h, _, err := recvMatching(conn, connID, nil, wait)
 		if errors.Is(err, transport.ErrTimeout) {
-			// RTO fired: retransmit everything in flight.
-			for seq := base; seq < next; seq++ {
-				payload, ok := inflight[seq]
-				if !ok {
-					continue
-				}
-				if finSent && seq == finSeq {
-					_ = sendFIN(seq)
+			// RTO fired: retransmit only the head. The receiver buffers
+			// out-of-order packets, so subsequent in-flight segments do
+			// not need re-sending — only the missing head matters.
+			if payload, ok := inflight[base]; ok {
+				if finSent && base == finSeq {
+					_ = sendFIN(base)
 				} else {
-					_ = sendDATA(seq, payload)
+					_ = sendDATA(base, payload)
 				}
 			}
 			rto = nextRTO(rto)
@@ -117,6 +123,24 @@ func Send(conn *transport.Conn, connID uint32, r io.Reader, inactivityTimeout ti
 			base = h.Ack
 			rto = RTOInitial
 			lastProgress = time.Now()
+			dupAcks = 0
+			continue
 		}
+		// Duplicate ACK at current base: receiver is missing exactly base.
+		// After two duplicates, fast-retransmit it without waiting for RTO.
+		if h.Ack == base && base < next {
+			dupAcks++
+			if dupAcks >= FastRetransmitDupAcks {
+				if payload, ok := inflight[base]; ok {
+					if finSent && base == finSeq {
+						_ = sendFIN(base)
+					} else {
+						_ = sendDATA(base, payload)
+					}
+				}
+				dupAcks = 0
+			}
+		}
+		// Stale ACK (h.Ack < base) is ignored entirely.
 	}
 }

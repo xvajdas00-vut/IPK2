@@ -5,7 +5,7 @@ NixDevShellName:
 	@echo go
 
 test:
-	go test ./...
+	go test ./... -v
 
 clean:
 	rm -f ipk-rdt

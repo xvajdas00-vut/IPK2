@@ -16,7 +16,7 @@ import (
 
 // Retransmission constants.
 const (
-	RTOInitial = 200 * time.Millisecond
+	RTOInitial = 100 * time.Millisecond
 	RTOMax     = 2000 * time.Millisecond
 	MaxRetries = 5
 )
