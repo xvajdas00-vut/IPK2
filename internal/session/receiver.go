@@ -92,6 +92,9 @@ func waitForFinalACK(sess *ServerSession, expected uint32, inactivityTimeout tim
 			return nil
 		}
 		if err != nil {
+			if !isDecodeError(err) {
+				return err
+			}
 			continue
 		}
 		if h.HasFlag(protocol.FlagFIN) && !h.HasFlag(protocol.FlagACK) {

@@ -141,7 +141,9 @@ func waitForSYN(conn *transport.Conn, deadline time.Time) (protocol.Header, *net
 			return protocol.Header{}, nil, fmt.Errorf("%w: no SYN received", ErrHandshakeFailed)
 		}
 		if err != nil {
-			// Decode error or similar: drop and keep waiting.
+			if !isDecodeError(err) {
+				return protocol.Header{}, nil, err
+			}
 			continue
 		}
 		if !h.HasFlag(protocol.FlagSYN) || h.HasFlag(protocol.FlagACK) {
@@ -167,7 +169,11 @@ func recvMatching(conn *transport.Conn, connID uint32, peer *net.UDPAddr, timeou
 			if errors.Is(err, transport.ErrTimeout) {
 				return protocol.Header{}, nil, err
 			}
-			// Decode error: silently drop, try again.
+			// Only protocol decode errors are silently dropped.
+			// Anything else (closed socket, OS error) surfaces immediately.
+			if !isDecodeError(err) {
+				return protocol.Header{}, nil, err
+			}
 			continue
 		}
 		if h.ConnID != connID {
@@ -218,4 +224,12 @@ func udpAddrEqual(a, b *net.UDPAddr) bool {
 		return a == b
 	}
 	return a.IP.Equal(b.IP) && a.Port == b.Port
+}
+
+// isDecodeError reports whether err is one of the protocol-level decode
+// errors that we treat as "silently drop and keep waiting".
+func isDecodeError(err error) bool {
+	return errors.Is(err, protocol.ErrChecksum) ||
+		errors.Is(err, protocol.ErrBadLength) ||
+		errors.Is(err, protocol.ErrTruncated)
 }
